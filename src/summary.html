@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GC Strategy Battle Summary</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{
+  min-height:100vh;
+  display:grid;
+  place-items:center;
+  overflow:hidden;
+  background:linear-gradient(135deg,#020409,#071521,#101012,#020409);
+  background-size:400% 400%;
+  animation:bg 8s ease infinite;
+  color:#fff;
+  font-family:"Hiragino Sans","Yu Gothic",Meiryo,system-ui,sans-serif;
+}
+@keyframes bg{0%,100%{background-position:0 50%}50%{background-position:100% 50%}}
+.app{
+  width:min(100vw,calc(100vh * 9 / 16));
+  height:min(100vh,calc(100vw * 16 / 9));
+  position:relative;
+  overflow:hidden;
+  padding:30px 24px;
+}
+.title{
+  font-size:34px;
+  line-height:1.08;
+  font-weight:900;
+  color:#fff;
+  text-shadow:0 0 16px #00d4ff,0 0 28px rgba(0,255,136,.35);
+}
+.visual{
+  margin-top:34px;
+  height:260px;
+  border:1px solid rgba(255,255,255,.16);
+  background:rgba(0,0,0,.42);
+  border-radius:8px;
+  position:relative;
+  overflow:hidden;
+  opacity:0;
+  transform:translateY(16px);
+  animation:in .5s ease 1s forwards;
+}
+.lane{position:absolute;left:18px;right:18px;height:54px;border:1px solid rgba(255,255,255,.12);display:grid;grid-template-columns:repeat(14,1fr);gap:4px;padding:7px}
+.lane:nth-child(1){top:24px}.lane:nth-child(2){top:104px}.lane:nth-child(3){top:184px}
+.cell{border-radius:3px;background:rgba(255,255,255,.07);animation:pulse 1.4s ease-in-out infinite}
+.lane:nth-child(1) .cell:nth-child(3n){background:#ff2255;box-shadow:0 0 10px #ff2255}
+.lane:nth-child(2) .cell:nth-child(2n){background:#00aaff;box-shadow:0 0 10px #00aaff}
+.lane:nth-child(3) .cell:nth-child(4n+1){background:#00ff88;box-shadow:0 0 10px #00ff88}
+@keyframes pulse{0%,100%{opacity:.45}50%{opacity:1}}
+.desc{
+  margin-top:20px;
+  font-size:18px;
+  line-height:1.5;
+  color:rgba(255,255,255,.84);
+  opacity:0;
+  transform:translateY(16px);
+  animation:in .5s ease 1s forwards;
+}
+.box{
+  margin-top:26px;
+  padding:18px;
+  border-radius:8px;
+  background:rgba(0,0,0,.55);
+  border:1px solid rgba(0,212,255,.28);
+  box-shadow:0 0 24px rgba(0,212,255,.13);
+  opacity:0;
+  animation:fade .4s ease 2s forwards;
+}
+.box h2{font-size:18px;margin-bottom:12px;color:#00d4ff}
+.prompt{font-size:15px;line-height:1.8;white-space:nowrap;overflow:hidden;width:0;border-right:2px solid #00ff88}
+.p1{animation:type 1s steps(24,end) 3s forwards}.p2{animation:type 1s steps(24,end) 4s forwards}.p3{animation:type 1s steps(24,end) 5s forwards}
+@keyframes type{to{width:100%}}@keyframes in{to{opacity:1;transform:none}}@keyframes fade{to{opacity:1}}
+</style>
+</head>
+<body>
+<main class="app">
+  <h1 class="title">GC Strategy Battle</h1>
+  <section class="visual" aria-hidden="true">
+    <div class="lane"></div><div class="lane"></div><div class="lane"></div>
+  </section>
+  <p class="desc">プログラムの「掃除係」3方式を同じ負荷で競わせ、メモリ使用率・停止時間・断片化を可視化。</p>
+  <section class="box">
+    <h2>プロンプト(要約)</h2>
+    <p class="prompt p1">参照カウント・マーク&スイープ・世代別GCを対決表示</p>
+    <p class="prompt p2">メモリグリッド、KPI、推移グラフをリアルタイム更新</p>
+    <p class="prompt p3">循環参照、GCポーズ、勝者判定を動画映え演出</p>
+  </section>
+</main>
+<script>
+document.querySelectorAll(".lane").forEach((lane)=>{for(let i=0;i<14;i++){lane.appendChild(document.createElement("i")).className="cell"}});
+</script>
+</body>
+</html>

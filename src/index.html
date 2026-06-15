@@ -1,0 +1,789 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GC Strategy Battle</title>
+<style>
+:root{
+  --bg:#000;
+  --text:#f8fbff;
+  --muted:rgba(248,251,255,.66);
+  --panel:rgba(2,8,14,.74);
+  --rc:#ff2255;
+  --ms:#00aaff;
+  --gen:#00ff88;
+  --warn:#ffd400;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;overflow:hidden;background:#000;color:var(--text)}
+body{display:grid;place-items:center;font-family:"Hiragino Sans","Yu Gothic",Meiryo,system-ui,sans-serif}
+button,input{font:inherit}
+#app{
+  width:min(100vw,calc(100vh * 9 / 16));
+  height:min(100vh,calc(100vw * 16 / 9));
+  position:relative;
+  overflow:hidden;
+  background:
+    radial-gradient(circle at 50% 12%,rgba(0,170,255,.14),transparent 28%),
+    linear-gradient(180deg,rgba(0,255,136,.06),transparent 34%),
+    #000;
+}
+#app::before{
+  content:"";
+  position:absolute;
+  inset:0;
+  pointer-events:none;
+  background:
+    linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(255,255,255,.03) 1px,transparent 1px);
+  background-size:32px 32px;
+  opacity:.35;
+  mask-image:linear-gradient(to bottom,transparent,#000 8%,#000 92%,transparent);
+}
+#app::after{
+  content:"";
+  position:absolute;
+  left:0;
+  right:0;
+  top:-22%;
+  height:18%;
+  pointer-events:none;
+  background:linear-gradient(to bottom,transparent,rgba(0,212,255,.13),transparent);
+  animation:sweep 4.5s linear infinite;
+}
+@keyframes sweep{to{transform:translateY(760%)}}
+canvas{display:block}
+.screen{position:absolute;inset:0;display:flex;flex-direction:column;padding:14px 14px 12px;z-index:1}
+.top{
+  min-height:88px;
+  display:grid;
+  grid-template-columns:1fr auto;
+  gap:10px;
+  align-items:start;
+  padding:4px 2px 0;
+}
+.title{font-size:28px;line-height:1.02;font-weight:900;text-shadow:0 0 14px rgba(0,212,255,.75)}
+.subtitle{margin-top:6px;font-size:14px;color:var(--muted);font-weight:700}
+.timer{
+  min-width:76px;
+  text-align:right;
+  color:#fff;
+  font-size:14px;
+  font-weight:800;
+  padding:7px 8px;
+  border:1px solid rgba(255,255,255,.14);
+  border-radius:6px;
+  background:rgba(0,0,0,.46);
+}
+.strips{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin-top:2px}
+.strip{
+  min-height:108px;
+  border-radius:8px;
+  border:1px solid rgba(255,255,255,.14);
+  background:rgba(0,0,0,.58);
+  padding:8px 7px;
+  display:grid;
+  grid-template-rows:auto auto 1fr;
+  gap:4px;
+  position:relative;
+  overflow:hidden;
+}
+.strip::before{content:"";position:absolute;inset:0;background:linear-gradient(135deg,transparent,rgba(255,255,255,.06));opacity:.7}
+.strip>*{position:relative}
+.strip.rc{border-color:rgba(255,34,85,.48)}.strip.ms{border-color:rgba(0,170,255,.48)}.strip.gen{border-color:rgba(0,255,136,.48)}
+.bot{font-size:21px;font-weight:900;line-height:1}.rc .bot{color:var(--rc);text-shadow:0 0 10px var(--rc)}.ms .bot{color:var(--ms);text-shadow:0 0 10px var(--ms)}.gen .bot{color:var(--gen);text-shadow:0 0 10px var(--gen)}
+.alias{font-size:12px;color:rgba(255,255,255,.75);font-weight:800;line-height:1.15}
+.metric-row{display:grid;grid-template-columns:1fr;gap:1px;align-content:end;font-size:11px;color:rgba(255,255,255,.68)}
+.metric-row strong{font-size:15px;color:#fff}
+.metric-row .bad strong{color:#ffd400;text-shadow:0 0 8px rgba(255,212,0,.72)}
+.main{
+  flex:1;
+  min-height:0;
+  display:grid;
+  grid-template-rows:1fr 156px 68px;
+  gap:8px;
+  margin-top:8px;
+}
+.memory-panel,.chart-panel,.controls{
+  border:1px solid rgba(255,255,255,.12);
+  background:rgba(0,0,0,.54);
+  border-radius:8px;
+  overflow:hidden;
+  position:relative;
+}
+#memoryCanvas,#chartCanvas,#fxCanvas{width:100%;height:100%}
+#fxCanvas{position:absolute;inset:0;z-index:6;pointer-events:none}
+.panel-label{
+  position:absolute;
+  left:10px;
+  top:8px;
+  z-index:2;
+  font-size:12px;
+  font-weight:900;
+  color:rgba(255,255,255,.7);
+}
+.legend{
+  position:absolute;
+  right:9px;
+  top:8px;
+  display:flex;
+  gap:8px;
+  z-index:2;
+  font-size:11px;
+  color:rgba(255,255,255,.62);
+}
+.key{display:flex;align-items:center;gap:4px}.dot{width:10px;height:10px;border-radius:3px;background:#fff}.free{background:rgba(255,255,255,.12)}.live{background:#00ff88}.gc{background:#ffd400}
+.controls{
+  display:grid;
+  grid-template-columns:1fr 1fr;
+  gap:10px;
+  padding:9px 11px;
+  align-items:center;
+}
+.ctrl label{display:flex;justify-content:space-between;font-size:12px;color:rgba(255,255,255,.68);font-weight:800;margin-bottom:5px}
+.ctrl output{color:#fff}
+input[type=range]{width:100%;accent-color:#00d4ff}
+.overlay{
+  position:absolute;
+  inset:0;
+  z-index:5;
+  pointer-events:none;
+  display:grid;
+  place-items:center;
+  padding:22px;
+}
+.hook,.intro,.task-deck,.winner{
+  position:absolute;
+  left:20px;
+  right:20px;
+  text-align:left;
+  transition:opacity .35s ease,transform .35s ease;
+}
+.hook{
+  top:230px;
+  padding:14px 12px 16px;
+  background:linear-gradient(90deg,rgba(0,0,0,.9),rgba(0,0,0,.72),rgba(0,0,0,.18));
+  border-left:3px solid #ffd400;
+  backdrop-filter:blur(2px);
+}
+.big{
+  font-size:36px;
+  line-height:1.02;
+  font-weight:1000;
+  color:#fff;
+  text-shadow:0 0 18px rgba(255,34,85,.7),0 0 36px rgba(0,170,255,.45);
+}
+.hook-sub{margin-top:9px;font-size:18px;font-weight:900;color:#ffd400;text-shadow:0 0 12px rgba(255,212,0,.6)}
+.intro{
+  top:258px;
+  padding:18px;
+  border:1px solid rgba(0,212,255,.28);
+  background:rgba(0,0,0,.72);
+  border-radius:8px;
+  backdrop-filter:blur(4px);
+  opacity:0;
+  transform:translateY(12px);
+}
+.intro h2{font-size:24px;line-height:1.15;margin-bottom:8px;color:#00d4ff;text-shadow:0 0 12px #00aaff}
+.intro p{font-size:16px;line-height:1.45;font-weight:800;color:rgba(255,255,255,.88)}
+.task-deck{
+  top:224px;
+  min-height:202px;
+  opacity:0;
+  transform:translateY(14px);
+}
+.task-deck.show{opacity:1;transform:translateY(0)}
+.task-card{
+  position:absolute;
+  inset:0;
+  padding:15px 14px;
+  border-radius:8px;
+  border:1px solid rgba(255,255,255,.18);
+  background:rgba(0,0,0,.84);
+  box-shadow:0 0 24px rgba(0,212,255,.16);
+  backdrop-filter:blur(5px);
+  opacity:0;
+  transform:translateX(22px) scale(.98);
+  transition:opacity .28s ease,transform .28s ease;
+}
+.task-card.active{opacity:1;transform:translateX(0) scale(1)}
+.task-kicker{
+  display:inline-flex;
+  align-items:center;
+  min-height:22px;
+  padding:3px 7px;
+  border-radius:5px;
+  background:rgba(255,212,0,.13);
+  color:#ffd400;
+  border:1px solid rgba(255,212,0,.34);
+  font-size:12px;
+  font-weight:900;
+}
+.task-card h2{
+  margin-top:9px;
+  font-size:26px;
+  line-height:1.08;
+  font-weight:1000;
+}
+.task-card p{
+  margin-top:8px;
+  font-size:15px;
+  line-height:1.45;
+  color:rgba(255,255,255,.84);
+  font-weight:800;
+}
+.task-stats{
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:6px;
+  margin-top:12px;
+}
+.task-stat{
+  min-height:48px;
+  padding:6px;
+  border-radius:6px;
+  background:rgba(255,255,255,.06);
+  border:1px solid rgba(255,255,255,.11);
+}
+.task-stat span{display:block;font-size:10px;color:rgba(255,255,255,.55);font-weight:800}
+.task-stat strong{display:block;margin-top:3px;font-size:17px;line-height:1;color:#fff}
+.task-card.rc{border-color:rgba(255,34,85,.55);box-shadow:0 0 24px rgba(255,34,85,.16)}
+.task-card.ms{border-color:rgba(0,170,255,.55);box-shadow:0 0 24px rgba(0,170,255,.16)}
+.task-card.gen{border-color:rgba(0,255,136,.55);box-shadow:0 0 24px rgba(0,255,136,.16)}
+.task-card.rc h2{color:var(--rc);text-shadow:0 0 12px var(--rc)}
+.task-card.ms h2{color:var(--ms);text-shadow:0 0 12px var(--ms)}
+.task-card.gen h2{color:var(--gen);text-shadow:0 0 12px var(--gen)}
+.hide{opacity:0;transform:translateY(-12px)}
+.show{opacity:1;transform:translateY(0)}
+.pause-badge{
+  position:absolute;
+  z-index:3;
+  padding:4px 7px;
+  border-radius:5px;
+  background:rgba(255,212,0,.16);
+  border:1px solid rgba(255,212,0,.6);
+  color:#ffd400;
+  font-size:12px;
+  font-weight:900;
+  text-shadow:0 0 9px #ffd400;
+  opacity:0;
+}
+.pause-badge.on{opacity:1;animation:blink .28s steps(2,end) infinite}
+@keyframes blink{50%{filter:brightness(1.6)}}
+.winner{
+  top:170px;
+  z-index:7;
+  border-radius:8px;
+  border:1px solid rgba(255,255,255,.18);
+  background:rgba(0,0,0,.86);
+  padding:20px 16px;
+  box-shadow:0 0 28px rgba(0,255,136,.25);
+  opacity:0;
+  transform:scale(.96);
+}
+.winner.show{opacity:1;transform:scale(1)}
+.winner .label{font-size:15px;color:#ffd400;font-weight:900}
+.winner h2{margin-top:5px;font-size:34px;line-height:1.04;font-weight:1000}
+.winner p{margin-top:9px;font-size:16px;line-height:1.45;color:rgba(255,255,255,.84);font-weight:800}
+.cta{margin-top:12px;font-size:18px;color:#fff}
+</style>
+</head>
+<body>
+<main id="app">
+  <section class="screen" aria-label="GC strategy battle simulation">
+    <header class="top">
+      <div>
+        <h1 class="title">コンピュータの<br>ゴミ収集係対決</h1>
+        <p class="subtitle">参照カウント vs M&S vs 世代別GC</p>
+      </div>
+      <div class="timer">経過<br><span id="time">0.0s</span></div>
+    </header>
+
+    <section class="strips">
+      <article class="strip rc">
+        <div class="bot">RC</div>
+        <div class="alias">几帳面<br>すぐ捨て</div>
+        <div class="metric-row"><span>使用 <strong id="rc-use">0%</strong></span><span>停止 <strong id="rc-pause">0ms</strong></span><span class="bad">残留 <strong id="rc-garbage">0</strong></span></div>
+      </article>
+      <article class="strip ms">
+        <div class="bot">M&S</div>
+        <div class="alias">調査して<br>一気掃除</div>
+        <div class="metric-row"><span>使用 <strong id="ms-use">0%</strong></span><span>停止 <strong id="ms-pause">0ms</strong></span><span class="bad">残留 <strong id="ms-garbage">0</strong></span></div>
+      </article>
+      <article class="strip gen">
+        <div class="bot">GEN</div>
+        <div class="alias">短命を<br>仕分け</div>
+        <div class="metric-row"><span>使用 <strong id="gen-use">0%</strong></span><span>停止 <strong id="gen-pause">0ms</strong></span><span class="bad">残留 <strong id="gen-garbage">0</strong></span></div>
+      </article>
+    </section>
+
+    <section class="main">
+      <div class="memory-panel">
+        <div class="panel-label">MEMORY GRID / 3 STRATEGIES</div>
+        <div class="legend"><span class="key"><i class="dot live"></i>使用中</span><span class="key"><i class="dot free"></i>解放</span><span class="key"><i class="dot gc"></i>GC中</span></div>
+        <canvas id="memoryCanvas"></canvas>
+        <div id="pause-rc" class="pause-badge">循環参照が残留</div>
+        <div id="pause-ms" class="pause-badge">STOP THE WORLD</div>
+        <div id="pause-gen" class="pause-badge">MINOR GC</div>
+      </div>
+      <div class="chart-panel">
+        <div class="panel-label">メモリ使用率推移</div>
+        <canvas id="chartCanvas"></canvas>
+      </div>
+      <div class="controls">
+        <div class="ctrl">
+          <label for="speed">生成速度 <output id="speedOut">20/s</output></label>
+          <input id="speed" type="range" min="8" max="38" value="20">
+        </div>
+        <div class="ctrl">
+          <label for="cycle">循環参照 <output id="cycleOut">9%</output></label>
+          <input id="cycle" type="range" min="0" max="22" value="9">
+        </div>
+      </div>
+    </section>
+  </section>
+
+  <canvas id="fxCanvas"></canvas>
+  <div class="overlay">
+    <div id="hook" class="hook">
+      <div class="big">日本のコードを<br>詰まらせる<br>掃除係は?</div>
+      <div class="hook-sub">3秒後、メモリ地獄が始まる</div>
+    </div>
+    <div id="intro" class="intro">
+      <h2>AIにGC対決を作らせる</h2>
+      <p>同じオブジェクト生成で、使用率・停止時間・断片化・回収数を比較。</p>
+    </div>
+    <div id="taskDeck" class="task-deck" aria-live="polite">
+      <article class="task-card active" data-step="task">
+        <span class="task-kicker">今回のタスク</span>
+        <h2>注文処理APIのメモリ掃除</h2>
+        <p>リクエストごとに一時オブジェクトを作り、短命データと長命キャッシュが混ざる条件で競争。</p>
+        <div class="task-stats">
+          <div class="task-stat"><span>リクエスト</span><strong id="taskSpeed">20/s</strong></div>
+          <div class="task-stat"><span>短命</span><strong>70%</strong></div>
+          <div class="task-stat"><span>循環</span><strong id="taskCycle">9%</strong></div>
+        </div>
+      </article>
+      <article class="task-card rc" data-step="rc">
+        <span class="task-kicker">方式 1</span>
+        <h2>参照カウント</h2>
+        <p>使う人が0になった瞬間に即回収。停止はほぼ無いが、互いに参照し合うゴミは「残留」として残りやすい。</p>
+      </article>
+      <article class="task-card ms" data-step="ms">
+        <span class="task-kicker">方式 2</span>
+        <h2>マーク&スイープ</h2>
+        <p>生きているデータを全部調べてから一括掃除。よく回収できるが、調査中は処理が止まる。</p>
+      </article>
+      <article class="task-card gen" data-step="gen">
+        <span class="task-kicker">方式 3</span>
+        <h2>世代別GC</h2>
+        <p>すぐ消えるデータを若世代として頻繁に掃除。長生きデータとは分けて、短い停止で片付ける。</p>
+      </article>
+    </div>
+    <div id="winner" class="winner">
+      <span class="label">総合勝者</span>
+      <h2 id="winnerName">世代別GCロボ</h2>
+      <p id="winnerReason">短命オブジェクトを小さな停止で回収し、メモリ圧迫と長時間停止を抑えました。</p>
+      <p class="cta">あなたは即捨て派? まとめ掃除派? 仕分け派?</p>
+    </div>
+  </div>
+</main>
+
+<script>
+(() => {
+  const CAPACITY = 180;
+  const ROWS = 15;
+  const COLS = 12;
+  const END_AT = 32;
+  const LOAD_SCALE = .42;
+  const colors = { rc:"#ff2255", ms:"#00aaff", gen:"#00ff88", free:"rgba(255,255,255,.08)", dead:"rgba(255,212,0,.62)" };
+  const memoryCanvas = document.getElementById("memoryCanvas");
+  const chartCanvas = document.getElementById("chartCanvas");
+  const fxCanvas = document.getElementById("fxCanvas");
+  const memCtx = memoryCanvas.getContext("2d");
+  const chartCtx = chartCanvas.getContext("2d");
+  const fxCtx = fxCanvas.getContext("2d");
+  const speed = document.getElementById("speed");
+  const cycle = document.getElementById("cycle");
+  const speedOut = document.getElementById("speedOut");
+  const cycleOut = document.getElementById("cycleOut");
+  const taskSpeed = document.getElementById("taskSpeed");
+  const taskCycle = document.getElementById("taskCycle");
+  const hook = document.getElementById("hook");
+  const intro = document.getElementById("intro");
+  const taskDeck = document.getElementById("taskDeck");
+  const taskCards = Array.from(document.querySelectorAll(".task-card"));
+  const winner = document.getElementById("winner");
+
+  let seed = 9;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+
+  const strategies = [
+    makeStrategy("rc", "参照カウントロボ", colors.rc),
+    makeStrategy("ms", "マーク&スイープロボ", colors.ms),
+    makeStrategy("gen", "世代別GCロボ", colors.gen)
+  ];
+  let baseId = 0;
+  let elapsed = 0;
+  let accumulator = 0;
+  let last = performance.now();
+  let particles = [];
+  let finished = false;
+
+  function makeStrategy(id, name, color) {
+    return {
+      id, name, color, cells: new Array(CAPACITY).fill(null), collected: 0, dropped: 0,
+      pauseTotal: 0, pauseLeft: 0, nextMajor: id === "ms" ? 5 : 5, nextMinor: .55,
+      history: [], flash: 0, leakFlash: 0, lastFrag: 0, score: 0
+    };
+  }
+
+  function resize() {
+    [memoryCanvas, chartCanvas, fxCanvas].forEach((c) => {
+      const rect = c.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      c.width = Math.max(1, Math.floor(rect.width * dpr));
+      c.height = Math.max(1, Math.floor(rect.height * dpr));
+      const ctx = c.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    });
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  function makeObject(template, strategyId) {
+    const shortLife = template.shortLife;
+    return {
+      id: template.id,
+      born: elapsed,
+      life: shortLife ? 1 + rand() * 2.2 : 9 + rand() * 9,
+      cyclic: template.cyclic,
+      live: true,
+      reachable: true,
+      age: 0,
+      gen: "young",
+      hue: strategyId === "rc" ? colors.rc : strategyId === "ms" ? colors.ms : colors.gen
+    };
+  }
+
+  function allocate(template) {
+    strategies.forEach((s) => {
+      const idx = s.cells.findIndex((v) => v === null);
+      if (idx === -1) {
+        s.dropped++;
+        return;
+      }
+      s.cells[idx] = makeObject(template, s.id);
+    });
+  }
+
+  function prefill() {
+    for (let i = 0; i < 46; i++) {
+      allocate({
+        id: baseId++,
+        shortLife: rand() < .72,
+        cyclic: rand() < Number(cycle.value) / 100
+      });
+    }
+    strategies.forEach((s) => s.history.push(metrics(s).usePct));
+  }
+
+  function spawnBurst(dt) {
+    accumulator += dt * Number(speed.value) * LOAD_SCALE;
+    while (accumulator >= 1) {
+      accumulator -= 1;
+      allocate({
+        id: baseId++,
+        shortLife: rand() < .72,
+        cyclic: rand() < Number(cycle.value) / 100
+      });
+    }
+  }
+
+  function updateObjects(s, dt) {
+    s.cells.forEach((obj) => {
+      if (!obj) return;
+      obj.age = elapsed - obj.born;
+      if (obj.reachable && obj.age >= obj.life) obj.reachable = false;
+      if (s.id === "gen" && obj.gen === "young" && obj.age > 3.2 && obj.reachable) obj.gen = "old";
+    });
+
+    if (s.id === "rc") {
+      s.cells.forEach((obj, i) => {
+        if (!obj || obj.reachable) return;
+        if (obj.cyclic) {
+          s.leakFlash = .45;
+          return;
+        }
+        freeCell(s, i);
+      });
+    }
+
+    if (s.pauseLeft > 0) {
+      s.pauseLeft = Math.max(0, s.pauseLeft - dt);
+      s.pauseTotal += dt * 1000;
+    }
+
+    if (s.id === "ms" && elapsed >= s.nextMajor) {
+      startPause(s, .72, "major");
+      sweep(s, () => true);
+      s.nextMajor += 5;
+    }
+
+    if (s.id === "gen") {
+      if (elapsed >= s.nextMinor) {
+        startPause(s, .025, "minor");
+        sweep(s, (obj) => obj.gen === "young");
+        s.nextMinor += .55;
+      }
+      if (elapsed >= s.nextMajor) {
+        startPause(s, .18, "major");
+        sweep(s, () => true);
+        s.nextMajor += 5;
+      }
+    }
+
+    s.flash = Math.max(0, s.flash - dt);
+    s.leakFlash = Math.max(0, s.leakFlash - dt);
+  }
+
+  function startPause(s, seconds) {
+    s.pauseLeft = Math.max(s.pauseLeft, seconds);
+    s.flash = Math.max(s.flash, seconds);
+  }
+
+  function sweep(s, predicate) {
+    s.cells.forEach((obj, i) => {
+      if (!obj || obj.reachable || !predicate(obj)) return;
+      freeCell(s, i);
+    });
+  }
+
+  function freeCell(s, i) {
+    const rect = memoryCellRect(s, i);
+    if (rect) burst(rect.x + rect.w / 2, rect.y + rect.h / 2, s.color);
+    s.cells[i] = null;
+    s.collected++;
+  }
+
+  function metrics(s) {
+    const used = s.cells.filter(Boolean).length;
+    let transitions = 0;
+    for (let i = 1; i < s.cells.length; i++) {
+      if (!!s.cells[i] !== !!s.cells[i - 1]) transitions++;
+    }
+    const frag = used ? Math.min(99, Math.round(transitions / CAPACITY * 135)) : 0;
+    s.lastFrag = frag;
+    return {
+      used,
+      usePct: Math.round(used / CAPACITY * 100),
+      pause: Math.round(s.pauseTotal),
+      frag,
+      collected: s.collected,
+      garbage: s.cells.filter((obj) => obj && !obj.reachable).length
+    };
+  }
+
+  function memoryCellRect(s, index) {
+    const rect = memoryCanvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const w = rect.width;
+    const h = rect.height;
+    const laneGap = 10;
+    const topPad = 34;
+    const laneH = (h - topPad - laneGap * 2 - 10) / 3;
+    const laneIndex = strategies.indexOf(s);
+    const y0 = topPad + laneIndex * (laneH + laneGap);
+    const x0 = 12;
+    const innerW = w - 24;
+    const cellGap = 3;
+    const cw = (innerW - cellGap * (COLS - 1)) / COLS;
+    const ch = (laneH - 28 - cellGap * (ROWS - 1)) / ROWS;
+    const row = Math.floor(index / COLS);
+    const col = index % COLS;
+    return { x: x0 + col * (cw + cellGap), y: y0 + 22 + row * (ch + cellGap), w: cw, h: ch };
+  }
+
+  function drawMemory() {
+    const rect = memoryCanvas.getBoundingClientRect();
+    memCtx.clearRect(0, 0, rect.width, rect.height);
+    memCtx.font = "800 13px system-ui";
+    strategies.forEach((s, si) => {
+      const laneY = 34 + si * ((rect.height - 34 - 20 - 10) / 3 + 10);
+      const laneH = (rect.height - 34 - 20 - 10) / 3;
+      memCtx.fillStyle = "rgba(255,255,255,.04)";
+      memCtx.fillRect(8, laneY, rect.width - 16, laneH);
+      memCtx.strokeStyle = s.color;
+      memCtx.globalAlpha = .45;
+      memCtx.strokeRect(8.5, laneY + .5, rect.width - 17, laneH - 1);
+      memCtx.globalAlpha = 1;
+      memCtx.fillStyle = s.color;
+      memCtx.fillText(s.name, 14, laneY + 16);
+
+      s.cells.forEach((obj, i) => {
+        const c = memoryCellRect(s, i);
+        if (!c) return;
+        if (!obj) {
+          memCtx.fillStyle = colors.free;
+        } else if (!obj.reachable) {
+          memCtx.fillStyle = obj.cyclic && s.id === "rc" ? "rgba(255,34,85,.95)" : colors.dead;
+        } else if (s.id === "gen" && obj.gen === "old") {
+          memCtx.fillStyle = "rgba(0,170,255,.85)";
+        } else {
+          memCtx.fillStyle = s.color;
+        }
+        if (s.pauseLeft > 0 && Math.floor(elapsed * 10 + i) % 2 === 0) memCtx.fillStyle = colors.dead;
+        memCtx.fillRect(c.x, c.y, c.w, c.h);
+        if (obj) {
+          memCtx.shadowColor = memCtx.fillStyle;
+          memCtx.shadowBlur = 8;
+          memCtx.strokeStyle = "rgba(255,255,255,.1)";
+          memCtx.strokeRect(c.x + .5, c.y + .5, c.w - 1, c.h - 1);
+          memCtx.shadowBlur = 0;
+        }
+      });
+    });
+  }
+
+  function drawChart() {
+    const rect = chartCanvas.getBoundingClientRect();
+    chartCtx.clearRect(0, 0, rect.width, rect.height);
+    const pad = { left: 34, right: 10, top: 28, bottom: 22 };
+    chartCtx.strokeStyle = "rgba(255,255,255,.1)";
+    chartCtx.lineWidth = 1;
+    chartCtx.font = "700 11px system-ui";
+    chartCtx.fillStyle = "rgba(255,255,255,.46)";
+    for (let p = 0; p <= 100; p += 25) {
+      const y = pad.top + (100 - p) / 100 * (rect.height - pad.top - pad.bottom);
+      chartCtx.beginPath();
+      chartCtx.setLineDash([3, 4]);
+      chartCtx.moveTo(pad.left, y);
+      chartCtx.lineTo(rect.width - pad.right, y);
+      chartCtx.stroke();
+      chartCtx.fillText(`${p}%`, 5, y + 4);
+    }
+    chartCtx.setLineDash([]);
+    strategies.forEach((s) => {
+      chartCtx.strokeStyle = s.color;
+      chartCtx.lineWidth = 2;
+      chartCtx.beginPath();
+      s.history.forEach((v, i) => {
+        const x = pad.left + i / Math.max(1, s.history.length - 1) * (rect.width - pad.left - pad.right);
+        const y = pad.top + (100 - v) / 100 * (rect.height - pad.top - pad.bottom);
+        if (i === 0) chartCtx.moveTo(x, y); else chartCtx.lineTo(x, y);
+      });
+      chartCtx.stroke();
+      const lastVal = s.history[s.history.length - 1] || 0;
+      const x = rect.width - pad.right - 2;
+      const y = pad.top + (100 - lastVal) / 100 * (rect.height - pad.top - pad.bottom);
+      chartCtx.fillStyle = s.color;
+      chartCtx.beginPath();
+      chartCtx.arc(x, y, 3.5, 0, Math.PI * 2);
+      chartCtx.fill();
+    });
+  }
+
+  function burst(x, y, color) {
+    if (particles.length > 90) return;
+    for (let i = 0; i < 3; i++) {
+      particles.push({ x, y, vx:(rand() - .5) * 2.5, vy:(rand() - .5) * 2.5, life:.45 + rand() * .35, color });
+    }
+  }
+
+  function drawFx(dt) {
+    const rect = fxCanvas.getBoundingClientRect();
+    fxCtx.clearRect(0, 0, rect.width, rect.height);
+    particles = particles.filter((p) => p.life > 0);
+    particles.forEach((p) => {
+      p.life -= dt;
+      p.x += p.vx;
+      p.y += p.vy;
+      fxCtx.globalAlpha = Math.max(0, p.life);
+      fxCtx.fillStyle = p.color;
+      fxCtx.shadowColor = p.color;
+      fxCtx.shadowBlur = 10;
+      fxCtx.fillRect(p.x, p.y, 3, 3);
+    });
+    fxCtx.globalAlpha = 1;
+    fxCtx.shadowBlur = 0;
+  }
+
+  function updateHud() {
+    document.getElementById("time").textContent = `${elapsed.toFixed(1)}s`;
+    strategies.forEach((s) => {
+      const m = metrics(s);
+      document.getElementById(`${s.id}-use`).textContent = `${m.usePct}%`;
+      document.getElementById(`${s.id}-pause`).textContent = `${m.pause}ms`;
+      document.getElementById(`${s.id}-garbage`).textContent = `${m.garbage}`;
+      if (s.history.length === 0 || elapsed % .18 < .03) {
+        s.history.push(m.usePct);
+        if (s.history.length > 78) s.history.shift();
+      }
+    });
+    speedOut.textContent = `${speed.value}/s`;
+    cycleOut.textContent = `${cycle.value}%`;
+    taskSpeed.textContent = `${speed.value}/s`;
+    taskCycle.textContent = `${cycle.value}%`;
+
+    const panel = memoryCanvas.getBoundingClientRect();
+    strategies.forEach((s, i) => {
+      const badge = document.getElementById(`pause-${s.id}`);
+      const laneH = (panel.height - 34 - 20 - 10) / 3;
+      badge.style.left = "18px";
+      badge.style.top = `${34 + i * (laneH + 10) + 24}px`;
+      badge.classList.toggle("on", s.pauseLeft > 0 || (s.id === "rc" && s.leakFlash > 0));
+      if (s.id === "gen") badge.textContent = s.pauseLeft > .15 ? "MAJOR GC" : "MINOR GC";
+    });
+
+    hook.classList.toggle("hide", elapsed > 2.7);
+    intro.classList.toggle("show", false);
+    const deckVisible = elapsed > 2.8 && elapsed < 10.2;
+    taskDeck.classList.toggle("show", deckVisible);
+    const currentStep = elapsed < 4.6 ? "task" : elapsed < 6.2 ? "rc" : elapsed < 7.8 ? "ms" : "gen";
+    taskCards.forEach((card) => {
+      card.classList.toggle("active", deckVisible && card.dataset.step === currentStep);
+    });
+  }
+
+  function finishBattle() {
+    if (finished) return;
+    finished = true;
+    let best = null;
+    strategies.forEach((s) => {
+      const m = metrics(s);
+      s.score = Math.max(0, 1000 - m.usePct * 4 - m.pause * .08 - m.frag * 2 - m.garbage * 12 + m.collected * .55 - s.dropped * 6);
+      if (!best || s.score > best.score) best = s;
+    });
+    document.getElementById("winnerName").textContent = best.name;
+    const reasons = {
+      rc:"即時回収は速い一方、循環参照が残る条件では残留ゴミが総合点を削ります。",
+      ms:"一括回収で残留ゴミを減らせますが、全停止ポーズが総合点を削ります。",
+      gen:"短命オブジェクトを小さな停止で片付け、使用率・停止時間・残留ゴミのバランスを取りました。"
+    };
+    document.getElementById("winnerReason").textContent = reasons[best.id];
+    winner.classList.add("show");
+  }
+
+  function loop(now) {
+    const dt = Math.min(.05, (now - last) / 1000);
+    last = now;
+    if (!finished) elapsed += dt;
+    spawnBurst(dt);
+    strategies.forEach((s) => updateObjects(s, dt));
+    updateHud();
+    drawMemory();
+    drawChart();
+    drawFx(dt);
+    if (elapsed >= END_AT) finishBattle();
+    requestAnimationFrame(loop);
+  }
+  prefill();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
